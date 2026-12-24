@@ -9,7 +9,8 @@ input,button{font:inherit;padding:9px 11px;border:1px solid #cfc3a6;border-radiu
 .w{overflow-x:auto;border:1px solid #e0d6c0;border-radius:10px;background:#fff}table{border-collapse:collapse;width:100%}
 th,td{padding:8px 10px;text-align:left;border-bottom:1px solid #eee5d2;white-space:nowrap}th{background:#f2ecdd;font-size:12px}
 .n{text-align:right;font-variant-numeric:tabular-nums}.bad{color:#b23a31;font-weight:700}.ok{color:#1f7d5a}tr.void td{text-decoration:line-through;color:#8c8475}
-td button{padding:4px 9px;background:#fff;color:#2b2621}#msg{color:#b23a31;font-weight:700;margin:10px 0}
+td button{padding:4px 9px;background:#fff;color:#2b2621}dialog{border:0;border-radius:12px;padding:12px;max-width:94vw}dialog img{display:block;max-width:100%;max-height:80vh;margin-bottom:10px}dialog::backdrop{background:rgba(0,0,0,.6)}
+#msg{color:#b23a31;font-weight:700;margin:10px 0}
 </style></head><body><main>
 <h1>Log Book — ตรวจสอบบิลสำรอง</h1>
 <form id="f"><label>HQ key<input id="key" type="password" required autocomplete="off"></label><label>ตั้งแต่<input id="a" type="date" required></label><label>ถึง<input id="b" type="date" required></label><button>ดูข้อมูล</button></form>
@@ -17,7 +18,7 @@ td button{padding:4px 9px;background:#fff;color:#2b2621}#msg{color:#b23a31;font-
 <h2>เล่ม</h2><div class="w"><table id="books"></table></div>
 <h2 id="dt" hidden></h2><div class="w" id="dw" hidden><table id="lines"></table></div>
 <h2>ธงแดง</h2><div class="w"><table id="alerts"></table></div>
-</main><script src="config.js"></script><script>
+</main><dialog id="pd"><img id="pi" alt="รูปสินค้าของบิล"><form method="dialog"><button>ปิด</button></form></dialog><script src="config.js"></script><script>
 const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";"),m=x=>x==null?"–":Number(x).toLocaleString("th-TH",{minimumFractionDigits:2}),t=s=>s?s.slice(0,16).replace("T"," "):"–";
 const PAY={CASH:"เงินสด",QR:"โอน/QR",CARD:"บัตร"};let books=[];
 const today=new Date(Date.now()+7*36e5).toISOString().slice(0,10);$("a").value=$("b").value=today;$("key").value=sessionStorage.getItem("hq")||"";
@@ -31,6 +32,9 @@ async function load(){$("msg").textContent="";$("dw").hidden=$("dt").hidden=true
 }catch(e){$("msg").textContent=e.message;}}
 $("f").onsubmit=e=>{e.preventDefault();load();};
 $("books").onclick=async e=>{const b=books[e.target.dataset.i];if(!b)return;try{const r=await get("backup-bills",{device_id:b.device_id,book:b.book_code}),v=new Set(r.filter(x=>x.kind==="VOID").map(x=>x.ref_seq));
- $("dt").textContent=b.book_code;table("lines",["seq","ประเภท","#","เวลาเครื่อง","เวลารับ","รายการ","จ่าย","จำนวน","ผู้บันทึก","hash"],r.map(x=>`<tr class="${v.has(x.seq)?"void":""}"><td>${x.seq}</td><td>${x.kind}</td><td>${x.line_no??""}</td><td>${t(x.client_time)}</td><td>${t(x.received_at)}</td><td>${esc(x.kind==="VOID"?`ยกเลิก seq ${x.ref_seq}: ${x.reason}`:x.kind==="CLOSE"?`ปิดยอด นับได้ ${m(x.counted_cash)}`:x.descr)}</td><td>${PAY[x.pay]||""}</td><td class="n">${x.kind==="SALE"?m(x.amount):""}</td><td>${esc(x.staff_name||"")} (${esc(x.staff_code)})${x.staff_ok?"":' <span class="bad">ไม่ยืนยัน</span>'}</td><td class="${x.hash_ok?"ok":"bad"}">${x.hash_ok?"ตรง":"ไม่ตรง"}</td></tr>`));$("dw").hidden=$("dt").hidden=false;}catch(x){$("msg").textContent=x.message;}};
+ $("dt").textContent=b.book_code;table("lines",["seq","ประเภท","#","เวลาเครื่อง","เวลารับ","รายการ","จ่าย","จำนวน","ผู้บันทึก","รูป","hash"],r.map(x=>`<tr class="${v.has(x.seq)?"void":""}"><td>${x.seq}</td><td>${x.kind}</td><td>${x.line_no??""}</td><td>${t(x.client_time)}</td><td>${t(x.received_at)}</td><td>${esc(x.kind==="VOID"?`ยกเลิก seq ${x.ref_seq}: ${x.reason}`:x.kind==="CLOSE"?`ปิดยอด นับได้ ${m(x.counted_cash)}`:x.descr)}</td><td>${PAY[x.pay]||""}</td><td class="n">${x.kind==="SALE"?m(x.amount):""}</td><td>${esc(x.staff_name||"")} (${esc(x.staff_code)})${x.staff_ok?"":' <span class="bad">ไม่ยืนยัน</span>'}</td><td>${x.photo==="ok"?`<button data-d="${x.device_id}" data-s="${x.seq}">ดูรูป</button>`:x.photo==="none"?'<span class="bad">ไม่มีรูป</span>':x.photo==="waiting"?"รอส่ง":""}</td><td class="${x.hash_ok?"ok":"bad"}">${x.hash_ok?"ตรง":"ไม่ตรง"}</td></tr>`));$("dw").hidden=$("dt").hidden=false;}catch(x){$("msg").textContent=x.message;}};
+$("lines").onclick=async e=>{const d=e.target.dataset;if(!d.s)return;$("msg").textContent="";
+ try{const r=await fetch(LOGBOOK_API+"/api/hq/photo?"+new URLSearchParams({device_id:d.d,seq:d.s}),{headers:{"X-HQ-Key":$("key").value}});if(!r.ok)throw Error((await r.json().catch(()=>({}))).detail||"server ตอบ "+r.status);
+ URL.revokeObjectURL($("pi").src);$("pi").src=URL.createObjectURL(await r.blob());$("pd").showModal();}catch(x){$("msg").textContent=x.message;}};
 if($("key").value)load();
 </script></body></html>

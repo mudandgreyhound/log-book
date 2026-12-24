@@ -85,6 +85,14 @@
   .errmsg{color:var(--red);font-size:13px;font-weight:700;min-height:20px;margin-bottom:8px}
   .toast{position:fixed;top:14px;left:50%;transform:translate(-50%,-14px);background:var(--ink);color:var(--paper);padding:11px 18px;border-radius:999px;font-size:13.5px;font-weight:700;opacity:0;visibility:hidden;pointer-events:none;transition:.2s;z-index:80;max-width:92vw;text-align:center}
   .toast.on{opacity:1;visibility:visible;transform:translate(-50%,0)}
+  .cam{position:fixed;inset:0;z-index:70;background:#14110f;color:#fff;display:flex;flex-direction:column}
+  .caminfo{padding:12px 16px;display:flex;justify-content:space-between;gap:12px;font-weight:700;font-size:15px} .caminfo span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .camview{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center} .camview video{width:100%;height:100%;object-fit:contain}
+  .cammsg{position:absolute;padding:24px;text-align:center;font-size:15px;line-height:1.7}
+  .cambar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:14px 16px calc(16px + env(safe-area-inset-bottom))}
+  .cambar button{background:none;color:#fff;font-size:14px;font-weight:700;min-height:48px;padding:6px} .cambar #camNo{justify-self:end;color:#ffc9a3}
+  .cambar #shot{width:76px;height:76px;border-radius:50%;background:#fff;border:6px solid var(--accent);box-shadow:0 0 0 3px #fff;padding:0} .cambar #shot:disabled{opacity:.3}
+  .filebtn{display:inline-block;margin-top:14px;padding:13px 18px;border-radius:10px;background:var(--accent-ink);font-weight:700;cursor:pointer}
   @media (max-width:640px){
     body{background:var(--paper2)}
     .dt{display:none!important} .mb{display:revert}
@@ -152,7 +160,7 @@
         <div class="keypad" id="keypad"></div>
       </div>
     </div>
-    <button class="save" id="save" disabled>✓ บันทึกลงเล่ม (บรรทัด #<span id="nextNo">001</span>)</button>
+    <button class="save" id="save" disabled>📷 ถ่ายรูปและบันทึก (บรรทัด #<span id="nextNo">001</span>)</button>
   </section>
 </div>
 
@@ -184,6 +192,12 @@
   <div class="variance" id="deVar"></div>
   <div class="mbtns"><button data-close>ยังไม่ปิด</button><button class="do pos" id="deDo" disabled>บันทึกการปิดยอด</button></div>
 </div></div>
+<div class="cam" id="cam" role="dialog" aria-label="ถ่ายรูปสินค้า" hidden>
+  <div class="caminfo"><span id="camDesc"></span><span id="camAmt"></span></div>
+  <div class="camview"><video id="video" playsinline muted autoplay></video>
+    <div class="cammsg" id="camMsg"><span id="camTxt"></span><br><label class="filebtn" id="fileLbl" hidden>เปิดกล้องของเครื่อง<input type="file" id="file" accept="image/*" capture="environment" hidden></label></div></div>
+  <div class="cambar"><button id="camBack">กลับ</button><button id="shot" aria-label="ถ่ายรูปและบันทึก" disabled></button><button id="camNo">ถ่ายไม่ได้</button></div>
+</div>
 <div class="toast" id="toast" role="status"></div>
 
 <script src="config.js"></script>
@@ -199,26 +213,30 @@ function toast(m){const t=$("toast");t.textContent=m;t.classList.add("on");clear
 
 /* ---------- IndexedDB ---------- */
 let idb;
-const openDB=()=>new Promise((ok,no)=>{const r=indexedDB.open("logbook",1);
-  r.onupgradeneeded=()=>{r.result.createObjectStore("kv");r.result.createObjectStore("entries",{keyPath:"seq"});};
-  r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
-function tx(store,mode,fn){return new Promise((ok,no)=>{const t=idb.transaction(store,mode,{durability:"strict"});const q=fn(t.objectStore(store));
+const openDB=()=>new Promise((ok,no)=>{const r=indexedDB.open("logbook",2);
+  r.onupgradeneeded=e=>{if(e.oldVersion<1){r.result.createObjectStore("kv");r.result.createObjectStore("entries",{keyPath:"seq"});}
+    r.result.createObjectStore("photos");};               // seq -> ArrayBuffer (jpeg) ที่ยังไม่ส่ง
+  r.onblocked=()=>alert("เปิดสมุดนี้ค้างไว้อีกแท็บ กรุณาปิดแท็บนั้นก่อน");
+  r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();ok(r.result);};r.onerror=()=>no(r.error);});
+function tx(store,mode,fn){return new Promise((ok,no)=>{const t=idb.transaction(store,mode,{durability:"strict"});const q=fn(Array.isArray(store)?t:t.objectStore(store));
   t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error);});}
 const kvGet=k=>tx("kv","readonly",s=>s.get(k)), kvSet=(k,v)=>tx("kv","readwrite",s=>s.put(v,k));
 
 /* ---------- hash ---------- */
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
 const enc=s=>new TextEncoder().encode(s);
-const sha=async s=>hex(await crypto.subtle.digest("SHA-256",enc(s)));
+const shaBuf=async b=>hex(await crypto.subtle.digest("SHA-256",b)), sha=s=>shaBuf(enc(s));
 async function pinKey(pin,salt){const k=await crypto.subtle.importKey("raw",enc(pin),"PBKDF2",false,["deriveBits"]);
   return hex(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:enc(salt),iterations:300000},k,256));}
 
 /* ---------- state ---------- */
-let dev=null, staff=null, items=[], entries=[], acked=0, online=false, conflict=null;
+let dev=null, staff=null, items=[], entries=[], acked=0, online=false, conflict=null, photoWait=new Set();
 let counts={}, amtStr="", pay=null, voidTarget=null, voidReason=null;
 // entries: {seq,prev,h,payload,p}   p = payload ที่ parse แล้ว ใช้แสดงผลเท่านั้น
 
-async function loadEntries(){entries=(await tx("entries","readonly",s=>s.getAll())).map(e=>({...e,p:JSON.parse(e.payload)}));}
+async function loadEntries(){entries=(await tx("entries","readonly",s=>s.getAll())).map(e=>({...e,p:JSON.parse(e.payload)}));
+  photoWait=new Set(await tx("photos","readonly",s=>s.getAllKeys()));}
+const pending=e=>e.seq>acked||photoWait.has(e.seq);
 function currentBook(){
   const last=entries.at(-1);
   if(last&&last.p.kind!=="CLOSE")return last.p.book;
@@ -237,7 +255,7 @@ function bookView(){
 
 /* เขียนต่อท้ายสมุดเท่านั้น; lock กันเปิดสองแท็บแล้วเลขชน */
 let busy=false;
-async function append(build){
+async function append(build,photo){
   if(busy)return null; busy=true;
   try{
     return await navigator.locks.request("logbook-append",async()=>{
@@ -247,7 +265,8 @@ async function append(build){
       const seq=last?last.seq+1:1,prev=last?last.h:GENESIS;
       const payload=JSON.stringify({dev:dev.id,seq,t:Date.now(),staff:staff.code,...body});
       const e={seq,prev,payload,h:await sha(prev+"\n"+payload)};
-      await tx("entries","readwrite",s=>s.add(e));
+      await tx(["entries","photos"],"readwrite",t=>{t.objectStore("entries").add(e);if(photo)t.objectStore("photos").add(photo,seq);});   // บิลกับรูปลงพร้อมกัน
+      if(photo)photoWait.add(seq);
       entries.push({...e,p:JSON.parse(payload)});
       return entries.at(-1);
     });
@@ -278,8 +297,22 @@ async function sync(){
       if(!conflict&&acked>(entries.at(-1)?.seq||0))conflict="LOCAL_MISSING";
       if(conflict||(batch.length&&!moved))break;   // ส่งแล้วไม่คืบ รอรอบหน้า
     }while(again||entries.some(e=>e.seq>acked));
+    await sendPhotos();
   }catch(e){online=false;if(e.status===401||e.status===422)conflict=e.message;}
-  finally{syncing=false;render();}
+  finally{syncing=false;render();if(again&&online&&!conflict){again=false;sync();}}
+}
+/* ส่งรูปหลังบิลถึง server แล้วเท่านั้น; ส่งไม่ผ่านเก็บไว้ลองรอบหน้า ไม่ขวางการส่งบิล */
+async function sendPhotos(){
+  for(const seq of [...photoWait].filter(s=>s<=acked).sort((a,b)=>a-b)){
+    if(again)return;                                         // มีบิลใหม่ ให้บิลไปก่อน
+    const buf=await tx("photos","readonly",s=>s.get(seq));
+    if(buf){
+      let r;try{r=await fetch(API+"/api/photo/"+seq,{method:"POST",headers:{"Content-Type":"image/jpeg","X-Device-Token":dev.token},body:buf,signal:AbortSignal.timeout(30000)});}catch{return;}
+      if(!r.ok){if(r.status===422||r.status===413)continue;return;}
+      await tx("photos","readwrite",s=>s.delete(seq));
+    }
+    photoWait.delete(seq);render();
+  }
 }
 
 /* ---------- login ---------- */
@@ -347,14 +380,43 @@ $("pays").onclick=e=>{if(e.target.dataset.pay)setPay(e.target.dataset.pay);};
 function clearAll(){counts={};amtStr="";setPay("CASH");renderItems();}
 $("clr").onclick=$("clr2").onclick=clearAll;
 const scrollEnd=()=>{$("ledger").scrollTop=1e9;};
-$("save").onclick=async()=>{
+/* ---------- กล้อง ---------- */
+let stream=null,camRun=0;
+function camMessage(txt,file){$("camMsg").hidden=!txt;$("camTxt").textContent=txt||"";$("fileLbl").hidden=!file;}
+function stopCam(){camRun++;stream?.getTracks().forEach(t=>t.stop());stream=null;$("video").srcObject=null;$("shot").disabled=true;}
+async function startCam(){
+  stopCam();const run=camRun;camMessage("กำลังเปิดกล้อง…");
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:960}}});
+    if(run!==camRun){s.getTracks().forEach(t=>t.stop());return;}
+    stream=s;const v=$("video");v.srcObject=s;await v.play();
+    if(run!==camRun)return;
+    camMessage("");$("shot").disabled=false;
+  }catch(e){if(run===camRun)camMessage(e.name==="NotAllowedError"?"ยังไม่ได้อนุญาตให้ใช้กล้อง เปิดสิทธิ์กล้องของเว็บนี้ หรือใช้ปุ่มด้านล่าง":"เปิดกล้องในหน้านี้ไม่ได้ ใช้ปุ่มด้านล่างแทน",true);}
+}
+async function toJpeg(src,w,h){
+  const k=Math.min(1,1024/Math.max(w,h)),c=document.createElement("canvas");c.width=Math.round(w*k);c.height=Math.round(h*k);
+  c.getContext("2d").drawImage(src,0,0,c.width,c.height);
+  const b=await new Promise(ok=>c.toBlob(ok,"image/jpeg",.65));if(!b)throw new Error("แปลงรูปไม่ได้");
+  return b.arrayBuffer();
+}
+const closeCam=()=>{stopCam();$("cam").hidden=true;updateAmt();};
+$("save").onclick=()=>{const amt=satang(amtStr);if(!(amt>0&&pay))return;
+  $("camDesc").textContent=parts()||"ขายหน้าร้าน";$("camAmt").textContent=baht(amt)+" · "+PAY[pay];$("file").value="";$("camNo").disabled=false;$("cam").hidden=false;startCam();};
+$("camBack").onclick=closeCam;
+$("shot").onclick=async()=>{const v=$("video");if(!v.videoWidth)return;$("shot").disabled=true;
+  try{await saveSale(await toJpeg(v,v.videoWidth,v.videoHeight),"live");}catch(e){toast(e.message);$("shot").disabled=false;}};
+$("file").onchange=async()=>{const f=$("file").files[0];if(!f)return;const u=URL.createObjectURL(f),i=new Image();
+  try{i.src=u;await i.decode();await saveSale(await toJpeg(i,i.naturalWidth,i.naturalHeight),"file");}catch(e){toast("ใช้รูปนี้ไม่ได้ ลองถ่ายใหม่");}finally{URL.revokeObjectURL(u);$("file").value="";}};
+$("camNo").onclick=async()=>{if(!confirm("บันทึกโดยไม่มีรูป? สำนักงานใหญ่จะเห็นเป็นธงแดง"))return;$("camNo").disabled=true;await saveSale(null,"none");$("camNo").disabled=false;};
+async function saveSale(photo,cam){
   const amt=satang(amtStr);if(!(amt>0&&pay))return;
-  $("save").disabled=true;
+  const hash=photo?await shaBuf(photo):null;
   const desc=parts()||"ขายหน้าร้าน",c={...counts},p=pay;
-  const e=await append(b=>({book:b.code,kind:"SALE",line:b.sales.length+1,desc,items:c,amt,pay:p}));
-  if(e){clearAll();scrollEnd();toast(`บันทึกบรรทัด #${pad(e.p.line)} แล้ว`);}
-  updateAmt();
-};
+  const e=await append(b=>({book:b.code,kind:"SALE",line:b.sales.length+1,desc,items:c,amt,pay:p,photo:hash,cam}),photo);
+  if(e){closeCam();clearAll();scrollEnd();toast(`บันทึกบรรทัด #${pad(e.p.line)} แล้ว`);}
+  else $("shot").disabled=!stream;
+}
 
 /* ---------- แสดงผล ---------- */
 const hhmm=t=>new Date(t).toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit"});
@@ -363,14 +425,14 @@ function render(){
   const b=bookView();
   $("bookCode").textContent=b.code;$("branchName").textContent=dev.branch_name;$("staffName").textContent=`${staff.name} (${staff.code})`;
   $("empty").hidden=b.sales.length>0;
-  $("rows").innerHTML=b.sales.map(e=>{const p=e.p,v=b.voids.get(e.seq),ok=(v||e).seq<=acked;
+  $("rows").innerHTML=b.sales.map(e=>{const p=e.p,v=b.voids.get(e.seq),ok=!pending(e)&&(!v||!pending(v)),np=!p.photo;
     return `<div class="row ${v?"void":""}"><div class="no mono">${pad(p.line)}</div><div class="c-tm tm mono">${hhmm(p.t)}</div>
-    <div class="ds"><b>${esc(p.desc)}</b><small><span class="mono dt">🔒 ${e.prev.slice(0,4)}→${e.h.slice(0,4)}</span><span class="mb">${hhmm(p.t)} · ${PAY[p.pay]} · ${ok?"ส่งแล้ว":"รอ sync"}</span>${v?" · ยกเลิก: "+esc(v.p.reason):""}</small></div>
+    <div class="ds"><b>${esc(p.desc)}</b><small><span class="mono dt">🔒 ${e.prev.slice(0,4)}→${e.h.slice(0,4)}</span><span class="mb">${hhmm(p.t)} · ${PAY[p.pay]} · ${ok?"ส่งแล้ว":"รอ sync"}</span>${np?" · ไม่มีรูป":" · 📷"}${v?" · ยกเลิก: "+esc(v.p.reason):""}</small></div>
     <div class="c-pay"><span class="chip ${p.pay==="CASH"?"cash":"tr"}">${PAY[p.pay]}</span></div><div class="amt mono">${baht(p.amt)}</div>
     <div class="c-st"><span class="chip ${ok?"ok":"q"}"><span class="dot"></span>${ok?"ส่งแล้ว":"รอ sync"}</span></div>
     ${v?'<div class="stamp">VOID</div>':`<button class="rowmenu" data-seq="${e.seq}" aria-label="ยกเลิกบรรทัด ${p.line}">⋯</button>`}</div>`;}).join("");
   $("sCount").textContent=b.sales.length;$("sTotal").textContent=baht(b.total);$("sCash").textContent=baht(b.cash);
-  const q=entries.filter(e=>e.seq>acked).length;$("sQueue").textContent=q;
+  const q=entries.filter(pending).length;$("sQueue").textContent=q;
   $("nextNo").textContent=pad(b.sales.length+1);$("closeBtn").disabled=!b.sales.length;
   $("mode").className="mode"+(conflict?" err":online?" online":"");
   const [m1,m2]=(conflict?"ส่งข้อมูลไม่ได้":online?(q?"ออนไลน์ · กำลังส่ง":"ออนไลน์ · ส่งครบแล้ว"):"ออฟไลน์ · เก็บในเครื่อง").split(" · ");
@@ -414,7 +476,7 @@ const tick=()=>{$("clock").textContent=new Date().toLocaleString("th-TH",{dateSt
   idb=await openDB();dev=await kvGet("device")||null;items=await kvGet("items")||[];acked=await kvGet("acked")||0;
   await loadEntries();tick();setInterval(tick,1000);
   setInterval(sync,20000);addEventListener("online",sync);addEventListener("offline",()=>{online=false;render();});
-  document.addEventListener("visibilitychange",async()=>{if(!document.hidden){await loadEntries();render();sync();}});
+  document.addEventListener("visibilitychange",async()=>{if(!document.hidden){await loadEntries();render();sync();if(!$("cam").hidden)startCam();}else if(stream)stopCam();});
   staff=JSON.parse(sessionStorage.getItem("staff")||"null");
   dev&&staff?enter():showLogin();
   if(dev&&!staff)sync();
