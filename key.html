@@ -11,9 +11,14 @@ input,button{font:inherit;color:inherit}.dates{display:flex;gap:8px}.dates label
 .sum{background:var(--paper2);border:1px solid var(--rule);border-radius:11px;padding:10px 12px;line-height:1.75}.sum b{font-variant-numeric:tabular-nums}
 .warn{color:var(--red);font-weight:700;margin:8px 0}.all{display:flex;align-items:center;gap:10px;padding:12px 4px 6px;font-weight:700}
 input[type=checkbox]{width:24px;height:24px;accent-color:var(--acc);flex:none;margin:0}
-.bill{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:4px 12px;padding:11px 4px;border-top:1px solid var(--rule);align-items:center}
+.bill{display:grid;grid-template-columns:24px 68px minmax(0,1fr) auto;gap:4px 10px;padding:11px 4px;border-top:1px solid var(--rule);align-items:center}
 .bill .t{font-weight:700;overflow-wrap:anywhere}.bill small{display:block;color:var(--muted);font-size:12.5px;line-height:1.6}.bill .a{text-align:right;font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}.bill .a small{font-weight:600}
 .bill.void .t,.bill.void .a{text-decoration:line-through;color:var(--muted)}.k{color:var(--green)!important;font-weight:700}.bad{color:var(--red)!important;font-weight:700}
+.ph{width:68px;height:68px;padding:0;border:1px solid var(--rule2);border-radius:9px;background:var(--paper2);overflow:hidden;font-size:11.5px;color:var(--muted);display:flex;align-items:center;justify-content:center;text-align:center}button.ph{cursor:zoom-in}.ph img{width:100%;height:100%;object-fit:cover}
+dialog{border:0;padding:0;width:100vw;max-width:760px;height:100dvh;max-height:100dvh;margin:auto;background:#14110f;color:#fff}dialog[open]{display:flex;flex-direction:column}
+.dh{padding:12px 14px;display:flex;gap:10px;justify-content:space-between;line-height:1.5}.dh b{font-size:16px;overflow-wrap:anywhere}.dh small{display:block;color:#d5cbbb}.dh span:last-child{text-align:right;white-space:nowrap}
+.di{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}.di img{max-width:100%;max-height:100%;object-fit:contain}.db{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
+.db button{padding:13px 4px;border:1px solid #6f6859;border-radius:10px;background:none;color:#fff;font-weight:700;cursor:pointer}.db button:disabled{opacity:.3}
 .undo{background:none;border:0;color:var(--red);text-decoration:underline;padding:8px 0;cursor:pointer}.empty{text-align:center;color:var(--muted);padding:40px 0}
 .bar{position:fixed;left:0;right:0;bottom:0;background:var(--paper2);border-top:2px solid var(--rule2);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}.bar>div{max-width:836px;margin:0 auto;display:grid;grid-template-columns:1fr 1.3fr;gap:8px;align-items:center}
 .bar b{grid-column:1/-1}.bar input{min-width:0;padding:12px;border:1px solid var(--rule2);border-radius:10px;background:#fff;font-size:16px}.bar button{padding:13px 6px;border:0;border-radius:10px;background:var(--acc);color:#fff;font-weight:800;cursor:pointer}.bar button:disabled{opacity:.4}
@@ -25,6 +30,8 @@ input[type=checkbox]{width:24px;height:24px;accent-color:var(--acc);flex:none;ma
 <div class="sum" id="sum"></div><div class="warn" id="pend" hidden></div><div class="warn" id="msg" role="alert"></div>
 <label class="all" id="allL"><input type="checkbox" id="all">เลือกทั้งหมด</label><div id="list"></div>
 </main>
+<dialog id="dlg" aria-label="รูปสินค้าของบิล"><div class="dh"><span><b id="dT"></b><small id="dS"></small></span><span><b id="dA"></b><small id="dP"></small></span></div>
+<div class="di"><img id="dI" alt="รูปสินค้าของบิล"><span id="dE"></span></div><div class="db"><button id="dPrev">‹ ก่อนหน้า</button><button id="dClose">ปิด</button><button id="dNext">ถัดไป ›</button></div></dialog>
 <div class="bar" id="bar" hidden><div><b id="sel"></b><input id="no" maxlength="40" placeholder="เลขบิล POS (ถ้ามี)" aria-label="เลขบิล POS"><button id="do">บันทึกว่าคีย์แล้ว</button></div></div>
 <script src="config.js"></script><script>
 "use strict";
@@ -42,18 +49,37 @@ async function api(path,body){
 }
 const API=window.LOGBOOK_API;
 async function load(){const n=++run;$("msg").textContent="";try{const r=await api("bills?"+new URLSearchParams({date_from:$("a").value,date_to:$("b").value}));if(n!==run)return;bills=r;picked.clear();}catch(e){if(n!==run)return;bills=[];$("msg").textContent=e.message;}draw();}
+/* รูป: โหลดเมื่อเลื่อนถึงเท่านั้น แล้วเก็บไว้ในหน้านี้ */
+const photos=new Map();
+function photo(k){
+  if(!photos.has(k)){const[d,s]=k.split("-");photos.set(k,(async()=>{
+    const r=await fetch(API+"/api/pos/photo?"+new URLSearchParams({device_id:d,seq:s}),{headers:{"X-Device-Token":dev.token,"X-Session":token},signal:AbortSignal.timeout(20000)});
+    if(!r.ok)throw Error((await r.json().catch(()=>({}))).detail||"server ตอบ "+r.status);return URL.createObjectURL(await r.blob());})().catch(e=>{photos.delete(k);throw e;}));}
+  return photos.get(k);
+}
+const seen=new IntersectionObserver(es=>es.forEach(async e=>{if(!e.isIntersecting)return;seen.unobserve(e.target);
+  try{const i=new Image();i.alt="";i.src=await photo(e.target.dataset.p);e.target.replaceChildren(i);}catch{e.target.textContent="แตะเพื่อลองใหม่";}}),{rootMargin:"200px"});
+let shown=[],at=0;
+async function openPhoto(k){at=shown.findIndex(b=>key(b)===k);const b=shown[at];if(!b)return;
+  $("dT").textContent=b.descr;$("dS").textContent=`ขาย ${dt(b.client_time)} · ${b.staff_name||b.staff_code} · #${String(b.line_no).padStart(3,"0")}${b.void_reason?" · ยกเลิกแล้ว":""}`;$("dA").textContent=baht(+b.amount);$("dP").textContent=PAY[b.pay];
+  $("dPrev").disabled=!at;$("dNext").disabled=at>=shown.length-1;$("dI").hidden=true;$("dE").textContent="กำลังโหลดรูป…";if(!$("dlg").open)$("dlg").showModal();
+  let u,err="";try{u=await photo(k);}catch(e){err=e.message;}if(!shown[at]||key(shown[at])!==k)return;$("dE").textContent=err;if(u){$("dI").src=u;$("dI").hidden=false;}}
+$("dPrev").onclick=()=>shown[at-1]&&openPhoto(key(shown[at-1]));$("dNext").onclick=()=>shown[at+1]&&openPhoto(key(shown[at+1]));$("dClose").onclick=()=>$("dlg").close();
+const thumb=b=>b.photo==="ok"?`<button class="ph" data-p="${key(b)}" aria-label="ดูรูป ${esc(b.descr)}">…</button>`:`<span class="ph">${b.photo==="waiting"?"รอส่งรูป":"ไม่มีรูป"}</span>`;
 const need=b=>!b.keyed_at&&!b.void_reason;
 function draw(){
   document.querySelectorAll("#tabs button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.f===filter));
   const show=bills.filter(b=>filter==="all"||(filter==="todo"?need(b)||(b.keyed_at&&b.void_reason):b.keyed_at)),live=show.filter(b=>!b.void_reason);
   const by={},it={};let tot=0;for(const b of live){const c=Math.round(b.amount*100);tot+=c;by[b.pay]=(by[b.pay]||0)+c;for(const[k,v]of Object.entries(b.items||{}))it[k]=(it[k]||0)+v;}
   $("sum").innerHTML=`<b>${live.length} บิล · ${baht(tot/100)}</b><br>${Object.keys(PAY).filter(p=>by[p]).map(p=>`${PAY[p]} <b>${baht(by[p]/100)}</b>`).join(" · ")||"–"}<br>${Object.entries(it).map(([k,v])=>`${esc(k)} <b>×${v}</b>`).join(" · ")||"–"}`;
+  shown=show.filter(b=>b.photo==="ok");
   $("allL").hidden=!show.some(need);
-  $("list").innerHTML=show.map(b=>`<label class="bill ${b.void_reason?"void":""}">${need(b)?`<input type="checkbox" data-k="${key(b)}" ${picked.has(key(b))?"checked":""}>`:"<span></span>"}
+  $("list").innerHTML=show.map(b=>`<label class="bill ${b.void_reason?"void":""}">${need(b)?`<input type="checkbox" data-k="${key(b)}" ${picked.has(key(b))?"checked":""}>`:"<span></span>"}${thumb(b)}
    <div><div class="t">${esc(b.descr)}</div><small>ขาย ${dt(b.client_time)} · ${esc(b.staff_name||b.staff_code)}<br>${esc(b.book_code)} #${String(b.line_no).padStart(3,"0")}</small>
    ${b.void_reason?`<small class="bad">ยกเลิก: ${esc(b.void_reason)}${b.keyed_at?" · คีย์เข้า POS ไปแล้ว ต้องยกเลิกใน POS ด้วย":""}</small>`:""}
    ${b.keyed_at?`<small class="k">คีย์แล้ว ${dt(b.keyed_at)} · ${esc(b.keyed_name||b.keyed_by)}${b.pos_bill_no?" · บิล POS "+esc(b.pos_bill_no):""}</small><button class="undo" data-u="${key(b)}">ยกเลิกเครื่องหมายคีย์แล้ว</button>`:""}</div>
    <div class="a">${baht(+b.amount)}<small>${PAY[b.pay]}</small></div></label>`).join("")||`<div class="empty">${filter==="todo"?"ไม่มีบิลค้างคีย์ในช่วงนี้":"ไม่มีบิลในช่วงนี้"}</div>`;
+  seen.disconnect();document.querySelectorAll("button.ph").forEach(x=>seen.observe(x));
   bar();
 }
 function bar(){const s=bills.filter(b=>picked.has(key(b)));$("bar").hidden=!s.length;$("sel").textContent=`เลือก ${s.length} บิล · ${baht(s.reduce((t,b)=>t+Math.round(b.amount*100),0)/100)}`;const n=bills.filter(need).length;$("all").checked=n>0&&s.length===n;}
@@ -62,7 +88,7 @@ $("all").onchange=e=>{picked=new Set(e.target.checked?bills.filter(need).map(key
 const refs=ks=>[...ks].map(k=>{const[d,s]=k.split("-").map(Number);return{device_id:d,seq:s};});
 async function mark(action,ks,no){$("do").disabled=true;let err="";try{await api("key",{action,bills:refs(ks),pos_bill_no:no||null});$("no").value="";}catch(e){err=e.message;}$("do").disabled=false;await load();if(err)$("msg").textContent=err;}
 $("do").onclick=()=>mark("KEYED",picked,$("no").value.trim());
-$("list").onclick=e=>{const k=e.target.dataset.u;if(k&&confirm("ยังไม่ได้คีย์บิลนี้เข้า POS ใช่ไหม?"))mark("UNDO",[k]);};
+$("list").onclick=e=>{const p=e.target.closest("button.ph");if(p){e.preventDefault();openPhoto(p.dataset.p);return;}const k=e.target.dataset.u;if(k&&confirm("ยังไม่ได้คีย์บิลนี้เข้า POS ใช่ไหม?"))mark("UNDO",[k]);};
 $("tabs").onclick=e=>{if(e.target.dataset.f){filter=e.target.dataset.f;picked.clear();draw();}};
 $("a").onchange=$("b").onchange=()=>{if($("a").value&&$("b").value)load();};
 (async()=>{
