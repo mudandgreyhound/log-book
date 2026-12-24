@@ -1,0 +1,3 @@
+{"name":"สมุดบันทึกการขายสำรอง","short_name":"Log Book","lang":"th","start_url":"./","scope":"./","display":"standalone",
+ "background_color":"#faf6ee","theme_color":"#e11383",
+ "icons":[{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
