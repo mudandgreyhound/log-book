@@ -83,6 +83,9 @@
   .num{text-align:right;font-weight:800}
   .variance{text-align:center;font-size:14px;font-weight:800;padding:10px;border-radius:10px;margin-bottom:14px;background:var(--paper2);color:var(--muted)}
   .variance.ok{background:rgba(46,158,116,.14);color:var(--green)} .variance.bad{background:rgba(192,69,60,.14);color:var(--red)}
+  .brsearch{margin-bottom:8px} .brlist{display:flex;flex-direction:column;gap:7px;max-height:52dvh;overflow-y:auto;margin:0 -4px 14px;padding:0 4px}
+  .brbtn{flex-shrink:0;display:flex;align-items:center;gap:10px;text-align:left;padding:12px;min-height:50px;border-radius:10px;background:var(--paper2);border:1.5px solid var(--rule2);font-size:14px;font-weight:600}
+  .brbtn b{color:var(--accent-ink)} .brbtn span{flex:1;min-width:0;overflow-wrap:anywhere} .brbtn small{flex-shrink:0;font-size:11px;color:var(--green);font-weight:700} .brbtn.last{border-color:var(--accent);background:rgba(255,110,12,.09)}
   .errmsg{color:var(--red);font-size:13px;font-weight:700;min-height:20px;margin-bottom:8px}
   .toast{position:fixed;top:14px;left:50%;transform:translate(-50%,-14px);background:var(--ink);color:var(--paper);padding:11px 18px;border-radius:999px;font-size:13.5px;font-weight:700;opacity:0;visibility:hidden;pointer-events:none;transition:.2s;z-index:80;max-width:92vw;text-align:center}
   .toast.on{opacity:1;visibility:visible;transform:translate(-50%,0)}
@@ -169,12 +172,18 @@
 <div class="modal" id="loginModal" hidden><form class="card" id="loginForm" autocomplete="off">
   <span class="wordmark">DUNKIN'</span><h2>เข้าสมุดบันทึกการขายสำรอง</h2>
   <p id="loginHint"></p>
-  <div id="branchField"><label class="lab" for="lBranch">รหัสสาขา</label><input class="field" id="lBranch" maxlength="16" autocapitalize="characters"></div>
-  <label class="lab" for="lStaff">รหัสพนักงาน</label><input class="field" id="lStaff" maxlength="16" required>
+  <label class="lab" for="lStaff">รหัสพนักงาน</label><input class="field" id="lStaff" maxlength="16" required autocapitalize="none" autocorrect="off" spellcheck="false">
   <label class="lab" for="lPin">รหัสผ่าน (เหมือน CM POS)</label><input class="field" id="lPin" type="password" maxlength="64" autocapitalize="none" autocorrect="off" spellcheck="false" required autocomplete="off">
   <div class="errmsg" id="loginErr" role="alert"></div>
   <div class="mbtns"><button class="do pos" id="loginBtn">เข้าใช้งาน</button></div>
 </form></div>
+
+<div class="modal" id="branchModal" hidden><div class="card">
+  <h2>เลือกสาขาที่จะใช้งาน</h2><p id="brHint"></p>
+  <input class="field brsearch" id="brSearch" type="search" placeholder="ค้นหารหัสหรือชื่อสาขา" aria-label="ค้นหาสาขา" autocomplete="off">
+  <div class="brlist" id="brList"></div>
+  <div class="mbtns"><button id="brBack">กลับ</button></div>
+</div></div>
 
 <div class="modal" id="voidModal" hidden><div class="card">
   <h2>ยกเลิกบรรทัด #<span id="voidNo"></span></h2>
@@ -214,15 +223,20 @@ const REASONS=["ลูกค้ายกเลิก","บันทึกผิ�
 function toast(m){const t=$("toast");t.textContent=m;t.classList.add("on");clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("on"),2600);}
 
 /* ---------- IndexedDB ---------- */
-let idb;
-const openDB=()=>new Promise((ok,no)=>{const r=indexedDB.open("logbook",2);
+/* สมุดแยกตามสาขา: สาขาแรกของเครื่องอยู่ใน "logbook" สาขาถัดไป "logbook-<รหัส>"
+   "logbook" (mdb) เก็บของกลางด้วย: staff = คนที่เคยเข้าเครื่องนี้, books = {รหัสสาขา:{name,db}} */
+let idb,mdb;
+const dbName=sessionStorage.getItem("db")||localStorage.getItem("db")||"logbook";
+const openDB=name=>new Promise((ok,no)=>{const r=indexedDB.open(name,2);
   r.onupgradeneeded=e=>{if(e.oldVersion<1){r.result.createObjectStore("kv");r.result.createObjectStore("entries",{keyPath:"seq"});}
     r.result.createObjectStore("photos");};               // seq -> ArrayBuffer (jpeg) ที่ยังไม่ส่ง
   r.onblocked=()=>alert("เปิดสมุดนี้ค้างไว้อีกแท็บ กรุณาปิดแท็บนั้นก่อน");
   r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();ok(r.result);};r.onerror=()=>no(r.error);});
-function tx(store,mode,fn){return new Promise((ok,no)=>{const t=idb.transaction(store,mode,{durability:"strict"});const q=fn(Array.isArray(store)?t:t.objectStore(store));
+function txd(d,store,mode,fn){return new Promise((ok,no)=>{const t=d.transaction(store,mode,{durability:"strict"});const q=fn(Array.isArray(store)?t:t.objectStore(store));
   t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error);});}
-const kvGet=k=>tx("kv","readonly",s=>s.get(k)), kvSet=(k,v)=>tx("kv","readwrite",s=>s.put(v,k));
+const tx=(...a)=>txd(idb,...a);
+const kvIn=d=>({get:k=>txd(d,"kv","readonly",s=>s.get(k)),set:(k,v)=>txd(d,"kv","readwrite",s=>s.put(v,k))});
+const kvGet=k=>kvIn(idb).get(k), kvSet=(k,v)=>kvIn(idb).set(k,v);
 
 /* ---------- hash ---------- */
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
@@ -277,8 +291,8 @@ async function append(build,photo){
 }
 
 /* ---------- API / sync ---------- */
-async function api(path,body){
-  const h={"Content-Type":"application/json"};if(dev)h["X-Device-Token"]=dev.token;
+async function api(path,body,token=dev&&dev.token){
+  const h={"Content-Type":"application/json"};if(token)h["X-Device-Token"]=token;
   const r=await fetch(API+"/api/"+path,{method:"POST",headers:h,body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
   const j=await r.json().catch(()=>null);
   if(!r.ok||!j){const e=new Error(j&&typeof j.detail==="string"?j.detail:"server ตอบ "+r.status);e.status=r.status;throw e;}
@@ -299,7 +313,7 @@ async function sync(){
       if(!conflict&&acked>(entries.at(-1)?.seq||0))conflict="LOCAL_MISSING";
       if(conflict||(batch.length&&!moved))break;   // ส่งแล้วไม่คืบ รอรอบหน้า
     }while(again||entries.some(e=>e.seq>acked));
-    await sendPhotos();
+    await sendPhotos();flushOthers();
   }catch(e){online=false;if(e.status===401||e.status===422)conflict=e.message;}
   finally{syncing=false;render();if(again&&online&&!conflict){again=false;sync();}}
 }
@@ -317,41 +331,98 @@ async function sendPhotos(){
   }
 }
 
+/* บิลค้างของสาขาอื่นที่เคยใช้ในเครื่องนี้: ส่งต่อให้เบื้องหลัง ไม่ต้องสลับกลับไป */
+const clean=new Set();let flushing=false;
+async function flushOthers(){
+  if(flushing)return;flushing=true;
+  try{
+    for(const {db} of Object.values(await kvIn(mdb).get("books")||{})){
+      if(db===dbName||clean.has(db))continue;
+      const d=await openDB(db);
+      try{
+        const kv=kvIn(d),v=await kv.get("device");if(!v)continue;
+        const es=await txd(d,"entries","readonly",s=>s.getAll()),sessions=await kv.get("sessions")||{};
+        let ack=await kv.get("acked")||0;
+        for(let b;(b=es.filter(e=>e.seq>ack).slice(0,200)).length;){
+          const r=await api("backup-bill",{client_now:Date.now(),sessions,entries:b.map(({payload,prev,h})=>({payload,prev,h}))},v.token);
+          if(r.conflict||r.last_seq<=ack)break;
+          await kv.set("acked",ack=r.last_seq);
+        }
+        let left=es.some(e=>e.seq>ack);
+        for(const seq of await txd(d,"photos","readonly",s=>s.getAllKeys())){
+          if(seq>ack){left=true;continue;}
+          const r=await fetch(API+"/api/photo/"+seq,{method:"POST",headers:{"Content-Type":"image/jpeg","X-Device-Token":v.token},body:await txd(d,"photos","readonly",s=>s.get(seq)),signal:AbortSignal.timeout(30000)});
+          if(r.ok)await txd(d,"photos","readwrite",s=>s.delete(seq));else left=true;
+        }
+        if(!left)clean.add(db);
+      }finally{d.close();}
+    }
+  }catch{}finally{flushing=false;}                         // เน็ตหลุด: ลองใหม่รอบ sync หน้า
+}
+
 /* ---------- login ---------- */
 function showLogin(){
-  $("sheet").hidden=true;$("loginModal").hidden=false;$("branchField").hidden=!!dev;$("lBranch").required=!dev;
-  $("loginHint").textContent=dev?`สาขา ${dev.branch_name} · เครื่อง D${String(dev.no).padStart(2,"0")}`:"เครื่องนี้ใช้ครั้งแรก ต้องต่อเน็ตเพื่อลงทะเบียนกับสาขา";
-  $("lPin").value="";$("loginErr").textContent="";$(dev?"lStaff":"lBranch").focus();
+  $("sheet").hidden=true;$("loginModal").hidden=false;$("branchModal").hidden=true;
+  $("loginHint").textContent="ใช้รหัสเดียวกับ CM POS"+(dev?` · สาขาล่าสุดของเครื่องนี้: ${dev.branch_name}`:" · เครื่องนี้ใช้ครั้งแรก ต้องต่อเน็ต");
+  $("lPin").value="";$("loginErr").textContent="";$("lStaff").focus();
 }
 $("loginForm").onsubmit=async ev=>{
   ev.preventDefault();
   const code=$("lStaff").value.trim(),pin=$("lPin").value,btn=$("loginBtn"),err=$("loginErr");
   btn.disabled=true;err.textContent="";
   try{
-    const local=await kvGet("staff")||{};
-    try{
-      const r=await api("login",{branch:$("lBranch").value.trim().toUpperCase()||null,staff:code,pin});
-      if(r.device_token)await kvSet("device",dev={...r.device,token:r.device_token});
-      items=r.items;await kvSet("items",items);
-      const ss=await kvGet("sessions")||{};ss[r.staff.code]=r.session;await kvSet("sessions",ss);
-      const salt=hex(crypto.getRandomValues(new Uint8Array(16)));
-      local[r.staff.code]={...r.staff,salt,key:await pinKey(pin,salt)};await kvSet("staff",local);
-      staff=r.staff;online=true;
-    }catch(e){
+    const main=kvIn(mdb),local=await main.get("staff")||{},books=await main.get("books")||{};
+    const first=await main.get("device");if(first&&!books[first.branch])books[first.branch]={name:first.branch_name,db:"logbook"};   // เครื่องที่ใช้มาก่อนมีระบบเลือกสาขา
+    let l=local[code],list,net=true;
+    try{const r=await api("branches",{staff:code,pin},null);l={...l,...r.staff};list=r.branches;}
+    catch(e){
       if(e.status&&e.status<500)throw e;                    // server ตอบแล้วว่าไม่ผ่าน
-      const l=local[code];                                    // เน็ตหลุด: ใช้คนที่เคยเข้าเครื่องนี้
-      if(!dev||!l)throw new Error("ต่อ server ไม่ได้ และรหัสนี้ยังไม่เคยเข้าใช้บนเครื่องนี้");
+      if(!l)throw new Error("ต่อ server ไม่ได้ และรหัสนี้ยังไม่เคยเข้าใช้บนเครื่องนี้");
       if(await pinKey(pin,l.salt)!==l.key)throw new Error("รหัสพนักงานหรือรหัสผ่านไม่ถูกต้อง");
-      staff={code:l.code,name:l.name};online=false;
+      net=false;list=(l.used||Object.keys(books)).filter(c=>books[c]).map(c=>({code:c,name:books[c].name}));
+      if(!list.length)throw new Error("ต่อ server ไม่ได้ และยังไม่เคยเข้าสาขาไหนบนเครื่องนี้");
     }
-    sessionStorage.setItem("staff",JSON.stringify(staff));
+    const br=list.length===1?list[0]:await pickBranch(list,l,books,net);
+    if(!br)return;
+    const target=books[br.code]?books[br.code].db:first?"logbook-"+br.code:"logbook";
+    const d=target===dbName?idb:target==="logbook"?mdb:await openDB(target),kv=kvIn(d);
+    let v=await kv.get("device")||null;
+    if(net)try{
+      const r=await api("login",{branch:br.code,staff:code,pin},v&&v.token);
+      if(r.device_token)await kv.set("device",v={...r.device,token:r.device_token});
+      await kv.set("items",r.items);
+      const ss=await kv.get("sessions")||{};ss[l.code]=r.session;await kv.set("sessions",ss);
+      const salt=hex(crypto.getRandomValues(new Uint8Array(16)));
+      books[br.code]={name:br.name,db:target};await main.set("books",books);
+      local[l.code]={code:l.code,name:l.name,salt,key:await pinKey(pin,salt),used:[br.code,...(l.used||(l.key?Object.keys(books):[])).filter(c=>c!==br.code)]};await main.set("staff",local);
+    }catch(e){
+      if(e.status&&e.status<500||!v||!(await kv.get("sessions")||{})[l.code])throw e.status?e:new Error("เน็ตหลุดระหว่างเข้าใช้งาน ลองอีกครั้ง");
+      net=false;                                            // เน็ตหลุดหลังตรวจรหัสผ่านแล้ว และเคยเข้าสาขานี้: ใช้ต่อแบบออฟไลน์
+    }
+    const me={code:l.code,name:l.name};
+    sessionStorage.setItem("staff",JSON.stringify(me));sessionStorage.setItem("db",target);localStorage.setItem("db",target);
     navigator.storage?.persist?.();
+    if(target!==dbName){location.reload();return;}          // เปลี่ยนสมุด: เริ่มหน้าใหม่ ไม่ให้ sync ที่ค้างอยู่เขียนข้ามสาขา
+    dev=v;items=await kvGet("items")||[];staff=me;online=net;
     enter();
-  }catch(e){err.textContent=e.message;$("lPin").value="";}
-  finally{btn.disabled=false;}
+  }catch(e){err.textContent=e.message;}
+  finally{btn.disabled=false;$("lPin").value="";}
 };
+/* คืนสาขาที่เลือก หรือ null เมื่อกดกลับ; สาขาที่เคยใช้ในเครื่องนี้อยู่บนสุด */
+function pickBranch(list,l,books,net){
+  const used=(l.used||[]).filter(c=>books[c]),rank=c=>{const i=used.indexOf(c);return i<0?999:i;};
+  const all=[...list].sort((a,b)=>rank(a.code)-rank(b.code)||(a.code<b.code?-1:1));
+  const show=()=>{const q=$("brSearch").value.trim().toLowerCase(),m=all.filter(b=>(b.code+" "+b.name).toLowerCase().includes(q));
+    $("brList").innerHTML=m.map(b=>`<button class="brbtn ${b.code===used[0]?"last":""}" data-code="${esc(b.code)}"><b class="mono">${esc(b.code)}</b><span>${esc(b.name)}</span>${b.code===used[0]?"<small>ใช้ล่าสุด</small>":""}</button>`).join("")||'<div class="empty">ไม่พบสาขา</div>';};
+  $("brHint").textContent=`${l.name} · ${list.length} สาขา`+(net?"":" · ออฟไลน์ เลือกได้เฉพาะสาขาที่เคยเข้าบนเครื่องนี้");
+  $("brSearch").value="";$("brSearch").hidden=list.length<8;show();
+  $("loginModal").hidden=true;$("branchModal").hidden=false;$("brList").scrollTop=0;
+  return new Promise(ok=>{const done=v=>{$("branchModal").hidden=true;$("loginModal").hidden=false;ok(v);};
+    $("brSearch").oninput=show;$("brBack").onclick=()=>done(null);
+    $("brList").onclick=e=>{const b=e.target.closest(".brbtn");if(b)done(all.find(x=>x.code===b.dataset.code));};});
+}
 function enter(){if(new URLSearchParams(location.search).get("next")==="key"){location.replace("key.html");return;}$("loginModal").hidden=true;$("sheet").hidden=false;clearAll();render();sync();scrollEnd();}
-$("who").onclick=()=>{if(confirm("เปลี่ยนผู้บันทึก?")){staff=null;sessionStorage.removeItem("staff");showLogin();}};
+$("who").onclick=()=>{if(confirm("เปลี่ยนผู้บันทึกหรือสาขา?")){staff=null;sessionStorage.removeItem("staff");showLogin();}};
 
 /* ---------- กรอกรายการ ---------- */
 const parts=()=>items.filter(n=>counts[n]).map(n=>`${n}×${counts[n]}`).join(" + ");
@@ -475,7 +546,7 @@ $("deDo").onclick=async()=>{const counted=readCash();if(counted===null)return;$(
 const tick=()=>{$("clock").textContent=new Date().toLocaleString("th-TH",{dateStyle:"medium",timeStyle:"short"});};
 (async()=>{
   if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
-  idb=await openDB();dev=await kvGet("device")||null;items=await kvGet("items")||[];acked=await kvGet("acked")||0;
+  mdb=await openDB("logbook");idb=dbName==="logbook"?mdb:await openDB(dbName);dev=await kvGet("device")||null;items=await kvGet("items")||[];acked=await kvGet("acked")||0;
   await loadEntries();tick();setInterval(tick,1000);
   setInterval(sync,20000);addEventListener("online",sync);addEventListener("offline",()=>{online=false;render();});
   document.addEventListener("visibilitychange",async()=>{if(!document.hidden){await loadEntries();render();sync();if(!$("cam").hidden)startCam();}else if(stream)stopCam();});
