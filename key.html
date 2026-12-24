@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>คีย์บิลสำรองเข้า POS — Dunkin'</title><link rel="icon" href="icon.svg">
+<style>
+:root{--paper:#faf6ee;--paper2:#f2ecdd;--rule:#e0d6c0;--rule2:#cfc3a6;--ink:#2b2621;--muted:#6f6859;--acc:#b84a00;--red:#b23a31;--green:#1f7d5a}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font-family:"Noto Sans Thai","Sarabun",system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--paper);color:var(--ink);font-size:14px}
+main{max-width:860px;margin:0 auto;padding:12px 12px 150px}header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}h1{font-size:18px;margin:0;flex:1}
+a.back{color:var(--ink);padding:10px 12px;border:1px solid var(--rule2);border-radius:9px;text-decoration:none;font-weight:700}.sub{color:var(--muted);margin:4px 0 10px}
+input,button{font:inherit;color:inherit}.dates{display:flex;gap:8px}.dates label{flex:1;min-width:0;font-size:12px;color:var(--muted)}.dates input{display:block;width:100%;min-width:0;font-size:16px;padding:9px;border:1px solid var(--rule2);border-radius:9px;background:#fff;color:var(--ink);margin-top:3px}
+.tabs{display:flex;gap:6px;margin:10px 0}.tabs button{flex:1;padding:11px 4px;border:1.5px solid var(--rule2);border-radius:9px;background:var(--paper);font-weight:700;color:var(--muted);cursor:pointer}.tabs [aria-pressed=true]{border-color:var(--acc);background:#fbe6d6;color:var(--ink)}
+.sum{background:var(--paper2);border:1px solid var(--rule);border-radius:11px;padding:10px 12px;line-height:1.75}.sum b{font-variant-numeric:tabular-nums}
+.warn{color:var(--red);font-weight:700;margin:8px 0}.all{display:flex;align-items:center;gap:10px;padding:12px 4px 6px;font-weight:700}
+input[type=checkbox]{width:24px;height:24px;accent-color:var(--acc);flex:none;margin:0}
+.bill{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:4px 12px;padding:11px 4px;border-top:1px solid var(--rule);align-items:center}
+.bill .t{font-weight:700;overflow-wrap:anywhere}.bill small{display:block;color:var(--muted);font-size:12.5px;line-height:1.6}.bill .a{text-align:right;font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}.bill .a small{font-weight:600}
+.bill.void .t,.bill.void .a{text-decoration:line-through;color:var(--muted)}.k{color:var(--green)!important;font-weight:700}.bad{color:var(--red)!important;font-weight:700}
+.undo{background:none;border:0;color:var(--red);text-decoration:underline;padding:8px 0;cursor:pointer}.empty{text-align:center;color:var(--muted);padding:40px 0}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--paper2);border-top:2px solid var(--rule2);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}.bar>div{max-width:836px;margin:0 auto;display:grid;grid-template-columns:1fr 1.3fr;gap:8px;align-items:center}
+.bar b{grid-column:1/-1}.bar input{min-width:0;padding:12px;border:1px solid var(--rule2);border-radius:10px;background:#fff;font-size:16px}.bar button{padding:13px 6px;border:0;border-radius:10px;background:var(--acc);color:#fff;font-weight:800;cursor:pointer}.bar button:disabled{opacity:.4}
+</style></head><body><main>
+<header><h1>คีย์บิลสำรองเข้า POS</h1><a class="back" href="./">กลับหน้าขาย</a></header>
+<div class="sub" id="who"></div>
+<div class="dates"><label>ขายตั้งแต่วันที่<input type="date" id="a"></label><label>ถึงวันที่<input type="date" id="b"></label></div>
+<div class="tabs" id="tabs"><button data-f="todo">ยังไม่คีย์</button><button data-f="done">คีย์แล้ว</button><button data-f="all">ทั้งหมด</button></div>
+<div class="sum" id="sum"></div><div class="warn" id="pend" hidden></div><div class="warn" id="msg" role="alert"></div>
+<label class="all" id="allL"><input type="checkbox" id="all">เลือกทั้งหมด</label><div id="list"></div>
+</main>
+<div class="bar" id="bar" hidden><div><b id="sel"></b><input id="no" maxlength="40" placeholder="เลขบิล POS (ถ้ามี)" aria-label="เลขบิล POS"><button id="do">บันทึกว่าคีย์แล้ว</button></div></div>
+<script src="config.js"></script><script>
+"use strict";
+const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";"),PAY={CASH:"เงินสด",QR:"โอน/QR",CARD:"บัตร"};
+const baht=n=>"฿"+n.toLocaleString("th-TH",{minimumFractionDigits:2,maximumFractionDigits:2}),dt=s=>`${s.slice(8,10)}/${s.slice(5,7)} ${s.slice(11,19)}`;
+const key=b=>b.device_id+"-"+b.seq;let dev,token,bills=[],filter="todo",picked=new Set(),run=0;
+const toLogin=()=>{sessionStorage.removeItem("staff");location.replace("./?next=key");};
+const openDB=()=>new Promise(ok=>{const r=indexedDB.open("logbook",2);r.onupgradeneeded=()=>r.transaction.abort();r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();ok(r.result);};r.onerror=()=>ok(null);});
+const read=(d,s,f)=>new Promise((ok,no)=>{const q=f(d.transaction(s).objectStore(s));q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);});
+async function api(path,body){
+  let r;try{r=await fetch(API+"/api/pos/"+path,{method:body?"POST":"GET",headers:{"Content-Type":"application/json","X-Device-Token":dev.token,"X-Session":token},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(15000)});}
+  catch{throw Error("ต่อ server ไม่ได้ หน้านี้ต้องใช้เน็ต");}
+  if(r.status===401){toLogin();throw Error("กรุณาเข้าใช้งานใหม่");}
+  const j=await r.json().catch(()=>null);if(!r.ok||!j)throw Error(j&&typeof j.detail==="string"?j.detail:"server ตอบ "+r.status);return j;
+}
+const API=window.LOGBOOK_API;
+async function load(){const n=++run;$("msg").textContent="";try{const r=await api("bills?"+new URLSearchParams({date_from:$("a").value,date_to:$("b").value}));if(n!==run)return;bills=r;picked.clear();}catch(e){if(n!==run)return;bills=[];$("msg").textContent=e.message;}draw();}
+const need=b=>!b.keyed_at&&!b.void_reason;
+function draw(){
+  document.querySelectorAll("#tabs button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.f===filter));
+  const show=bills.filter(b=>filter==="all"||(filter==="todo"?need(b)||(b.keyed_at&&b.void_reason):b.keyed_at)),live=show.filter(b=>!b.void_reason);
+  const by={},it={};let tot=0;for(const b of live){const c=Math.round(b.amount*100);tot+=c;by[b.pay]=(by[b.pay]||0)+c;for(const[k,v]of Object.entries(b.items||{}))it[k]=(it[k]||0)+v;}
+  $("sum").innerHTML=`<b>${live.length} บิล · ${baht(tot/100)}</b><br>${Object.keys(PAY).filter(p=>by[p]).map(p=>`${PAY[p]} <b>${baht(by[p]/100)}</b>`).join(" · ")||"–"}<br>${Object.entries(it).map(([k,v])=>`${esc(k)} <b>×${v}</b>`).join(" · ")||"–"}`;
+  $("allL").hidden=!show.some(need);
+  $("list").innerHTML=show.map(b=>`<label class="bill ${b.void_reason?"void":""}">${need(b)?`<input type="checkbox" data-k="${key(b)}" ${picked.has(key(b))?"checked":""}>`:"<span></span>"}
+   <div><div class="t">${esc(b.descr)}</div><small>ขาย ${dt(b.client_time)} · ${esc(b.staff_name||b.staff_code)}<br>${esc(b.book_code)} #${String(b.line_no).padStart(3,"0")}</small>
+   ${b.void_reason?`<small class="bad">ยกเลิก: ${esc(b.void_reason)}${b.keyed_at?" · คีย์เข้า POS ไปแล้ว ต้องยกเลิกใน POS ด้วย":""}</small>`:""}
+   ${b.keyed_at?`<small class="k">คีย์แล้ว ${dt(b.keyed_at)} · ${esc(b.keyed_name||b.keyed_by)}${b.pos_bill_no?" · บิล POS "+esc(b.pos_bill_no):""}</small><button class="undo" data-u="${key(b)}">ยกเลิกเครื่องหมายคีย์แล้ว</button>`:""}</div>
+   <div class="a">${baht(+b.amount)}<small>${PAY[b.pay]}</small></div></label>`).join("")||`<div class="empty">${filter==="todo"?"ไม่มีบิลค้างคีย์ในช่วงนี้":"ไม่มีบิลในช่วงนี้"}</div>`;
+  bar();
+}
+function bar(){const s=bills.filter(b=>picked.has(key(b)));$("bar").hidden=!s.length;$("sel").textContent=`เลือก ${s.length} บิล · ${baht(s.reduce((t,b)=>t+Math.round(b.amount*100),0)/100)}`;const n=bills.filter(need).length;$("all").checked=n>0&&s.length===n;}
+$("list").onchange=e=>{const k=e.target.dataset.k;if(k){e.target.checked?picked.add(k):picked.delete(k);bar();}};
+$("all").onchange=e=>{picked=new Set(e.target.checked?bills.filter(need).map(key):[]);draw();};
+const refs=ks=>[...ks].map(k=>{const[d,s]=k.split("-").map(Number);return{device_id:d,seq:s};});
+async function mark(action,ks,no){$("do").disabled=true;let err="";try{await api("key",{action,bills:refs(ks),pos_bill_no:no||null});$("no").value="";}catch(e){err=e.message;}$("do").disabled=false;await load();if(err)$("msg").textContent=err;}
+$("do").onclick=()=>mark("KEYED",picked,$("no").value.trim());
+$("list").onclick=e=>{const k=e.target.dataset.u;if(k&&confirm("ยังไม่ได้คีย์บิลนี้เข้า POS ใช่ไหม?"))mark("UNDO",[k]);};
+$("tabs").onclick=e=>{if(e.target.dataset.f){filter=e.target.dataset.f;picked.clear();draw();}};
+$("a").onchange=$("b").onchange=()=>{if($("a").value&&$("b").value)load();};
+(async()=>{
+  const d=await openDB(),staff=JSON.parse(sessionStorage.getItem("staff")||"null");if(!d||!staff)return toLogin();
+  dev=await read(d,"kv",s=>s.get("device"));token=(await read(d,"kv",s=>s.get("sessions"))||{})[staff.code];if(!dev||!token)return toLogin();
+  const acked=await read(d,"kv",s=>s.get("acked"))||0,n=(await read(d,"entries",s=>s.getAllKeys())).filter(k=>k>acked).length;
+  $("pend").hidden=!n;$("pend").textContent=`เครื่องนี้ยังมี ${n} รายการที่ยังไม่ส่งเข้าศูนย์กลาง กลับหน้าขายเพื่อส่งให้ครบก่อนคีย์`;
+  $("who").textContent=`สาขา ${dev.branch_name} (ทุกเครื่อง) · ผู้คีย์ ${staff.name} (${staff.code})`;
+  const day=x=>new Date(Date.now()+7*36e5-x*864e5).toISOString().slice(0,10);$("a").value=day(6);$("b").value=day(0);load();
+})();
+</script></body></html>

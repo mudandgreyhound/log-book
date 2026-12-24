@@ -50,7 +50,8 @@
   .empty{padding:40px 20px;text-align:center;color:var(--faint);font-size:14px;line-height:1.7}
   .statusbar{display:flex;align-items:center;gap:14px;padding:8px 14px;background:var(--paper2);border-top:1px solid var(--rule);flex-shrink:0}
   .st-item{display:flex;flex-direction:column;line-height:1.2} .st-item b{font-size:15px;font-weight:800;font-variant-numeric:tabular-nums} .st-item span{font-size:11px;color:var(--muted)}
-  .closebook{margin-left:auto;padding:12px 14px;border-radius:10px;background:var(--ink);color:var(--paper);font-weight:700;font-size:13px} .closebook:disabled{opacity:.4}
+  .keypos{margin-left:auto;padding:11px 12px;border-radius:10px;border:1.5px solid var(--rule2);color:var(--ink);font-weight:700;font-size:13px;text-decoration:none;white-space:nowrap}
+  .closebook{white-space:nowrap;padding:12px 14px;border-radius:10px;background:var(--ink);color:var(--paper);font-weight:700;font-size:13px} .closebook:disabled{opacity:.4}
   .composer{background:var(--paper2);border-top:2px solid var(--rule2);flex:0 1 auto;min-height:0;display:flex;flex-direction:column;padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
   .itophead{display:flex;align-items:center;justify-content:space-between} .itophead span,.lab{font-size:12px;font-weight:700;color:var(--muted)}
   .clrall{font-size:13px;font-weight:700;color:var(--red);background:none;padding:8px 6px}
@@ -109,7 +110,7 @@
     .row{grid-template-columns:42px minmax(0,1fr) auto 44px;min-height:46px} .c-tm,.c-pay,.c-st{display:none}
     .row>div{padding:4px 6px} .row .no{padding-left:12px} .row .ds b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .empty{padding:14px 12px;font-size:13px}
-    .statusbar{gap:12px;padding:4px 12px} .st-item b{font-size:14px} .closebook{padding:10px 14px}
+    .statusbar{gap:10px;padding:4px 12px} .cnt{display:none} .st-item b{font-size:14px} .st-item span{white-space:nowrap} .closebook,.keypos{padding:10px;font-size:12.5px}
     .composer{padding:8px 12px calc(8px + env(safe-area-inset-bottom))}
     .entrygrid,.colL{flex-direction:column;gap:6px} .entrygrid>*{flex:none;width:100%}
     .itophead,.descwrap{display:none} .items{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
@@ -122,7 +123,7 @@
   /* จอเตี้ย (iPhone SE / แถบ Safari กางเต็ม) */
   @media (max-width:640px) and (max-height:655px){
     .icell{min-height:34px} .pbtn{height:34px} .bs{height:32px} .amtview{margin-bottom:4px} .amtview .val{font-size:21px} .key{height:34px;font-size:20px} .keypad{gap:4px} .save{height:42px;margin-top:4px}
-    .composer{padding-top:5px;padding-bottom:calc(5px + env(safe-area-inset-bottom))} .mast{padding-top:3px;padding-bottom:0} .who{padding:2px 0} .statusbar{padding:1px 12px} .closebook{padding:7px 12px} .entrygrid,.colL,.items{gap:4px}
+    .composer{padding-top:5px;padding-bottom:calc(5px + env(safe-area-inset-bottom))} .mast{padding-top:3px;padding-bottom:0} .who{padding:2px 0} .statusbar{padding:1px 12px} .closebook,.keypos{padding:6px 9px} .entrygrid,.colL,.items{gap:4px}
   }
 </style>
 </head>
@@ -142,10 +143,11 @@
     <div class="empty" id="empty">ยังไม่มีบันทึกในเล่มนี้<br>กรอกรายการแรกด้านล่าง แล้วกด “บันทึกลงเล่ม”</div>
   </main>
   <div class="statusbar">
-    <div class="st-item"><b id="sCount">0</b><span>บรรทัด</span></div>
+    <div class="st-item cnt"><b id="sCount">0</b><span>บรรทัด</span></div>
     <div class="st-item"><b id="sTotal">฿0</b><span>ยอดขายรวม</span></div>
     <div class="st-item"><b id="sCash">฿0</b><span>เงินสด</span></div>
     <div class="st-item"><b id="sQueue">0</b><span>รอ sync</span></div>
+    <a class="keypos" href="key.html">คีย์<span class="dt">เข้า</span> POS</a>
     <button class="closebook" id="closeBtn"><span class="dt">ปิดเล่ม / </span>ปิดยอด</button>
   </div>
   <section class="composer">
@@ -348,7 +350,7 @@ $("loginForm").onsubmit=async ev=>{
   }catch(e){err.textContent=e.message;$("lPin").value="";}
   finally{btn.disabled=false;}
 };
-function enter(){$("loginModal").hidden=true;$("sheet").hidden=false;clearAll();render();sync();scrollEnd();}
+function enter(){if(new URLSearchParams(location.search).get("next")==="key"){location.replace("key.html");return;}$("loginModal").hidden=true;$("sheet").hidden=false;clearAll();render();sync();scrollEnd();}
 $("who").onclick=()=>{if(confirm("เปลี่ยนผู้บันทึก?")){staff=null;sessionStorage.removeItem("staff");showLogin();}};
 
 /* ---------- กรอกรายการ ---------- */
