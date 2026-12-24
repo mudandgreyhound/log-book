@@ -171,7 +171,7 @@
   <p id="loginHint"></p>
   <div id="branchField"><label class="lab" for="lBranch">รหัสสาขา</label><input class="field" id="lBranch" maxlength="16" autocapitalize="characters"></div>
   <label class="lab" for="lStaff">รหัสพนักงาน</label><input class="field" id="lStaff" maxlength="16" required>
-  <label class="lab" for="lPin">PIN</label><input class="field" id="lPin" type="password" inputmode="numeric" maxlength="12" required autocomplete="off">
+  <label class="lab" for="lPin">รหัสผ่าน (เหมือน CM POS)</label><input class="field" id="lPin" type="password" maxlength="64" autocapitalize="none" autocorrect="off" spellcheck="false" required autocomplete="off">
   <div class="errmsg" id="loginErr" role="alert"></div>
   <div class="mbtns"><button class="do pos" id="loginBtn">เข้าใช้งาน</button></div>
 </form></div>
@@ -341,7 +341,7 @@ $("loginForm").onsubmit=async ev=>{
       if(e.status&&e.status<500)throw e;                    // server ตอบแล้วว่าไม่ผ่าน
       const l=local[code];                                    // เน็ตหลุด: ใช้คนที่เคยเข้าเครื่องนี้
       if(!dev||!l)throw new Error("ต่อ server ไม่ได้ และรหัสนี้ยังไม่เคยเข้าใช้บนเครื่องนี้");
-      if(await pinKey(pin,l.salt)!==l.key)throw new Error("รหัสพนักงานหรือ PIN ไม่ถูกต้อง");
+      if(await pinKey(pin,l.salt)!==l.key)throw new Error("รหัสพนักงานหรือรหัสผ่านไม่ถูกต้อง");
       staff={code:l.code,name:l.name};online=false;
     }
     sessionStorage.setItem("staff",JSON.stringify(staff));
